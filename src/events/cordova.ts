@@ -41,7 +41,7 @@ declare global {
 						error: ErrorCallback,
 					) => void
 					startInvoicePayment?: (invoiceId: string, success: SuccessCallback, error: ErrorCallback) => void
-
+					setInputsEnabled?: (value: boolean, success: SuccessCallback, error: ErrorCallback) => void
 					hostApplication?: {
 						deviceID: () => string
 						locale: () => string
@@ -64,6 +64,7 @@ declare global {
 					}
 				}
 			}
+			platformId?: string
 		}
 	}
 }
@@ -351,10 +352,21 @@ export function subscribeToCordovaEvents(): CleanupFn {
 		window.dispatchEvent(unwrapped)
 	}
 
+	const deviceReadyListener = () => {
+		const platform = window?.cordova?.platformId
+		const inputsEnabledHandler = window.cordova?.plugins?.condo?.setInputsEnabled
+
+		if (typeof platform === 'string' && platform.toLowerCase() === 'ios' && typeof inputsEnabledHandler === 'function') {
+			inputsEnabledHandler(true, () => {}, () => {})
+		}
+	}
+
 	document.addEventListener('backbutton', backButtonListener)
+	document.addEventListener('deviceready', deviceReadyListener)
 	window.addEventListener('condoPopstate', condoPopstateInterceptor, { capture: true })
 
 	return () => {
+		document.removeEventListener('deviceready', deviceReadyListener)
 		document.removeEventListener('backbutton', backButtonListener)
 		window.removeEventListener('condoPopstate', condoPopstateInterceptor, { capture: true })
 	}
