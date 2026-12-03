@@ -26,6 +26,8 @@ type SuccessCallback = (result: unknown) => void
 type ErrorCallback = (error: unknown) => void
 type CleanupFn = () => void
 
+type Handler<Args, Result> = (args: Args) => Result | Promise<Result>
+
 declare global {
 	interface Window {
 		cordova?: {
@@ -112,6 +114,44 @@ function _sendPostMessageToSelf(data: Record<string, unknown>) {
 	window.postMessage(data, origin)
 }
 
+const DEVICE_READY_TIMEOUT_MS = 60_000
+
+function _awaitCordovaReady(): Promise<void> {
+	if (typeof document === 'undefined' || typeof window === 'undefined') return Promise.resolve()
+
+	return new Promise((resolve, reject) => {
+		let timeoutId: number | undefined
+		let onDeviceReady: (() => void) | undefined
+
+		const cleanUp = () => {
+			if (onDeviceReady) {
+				document.removeEventListener('deviceready', onDeviceReady)
+			}
+			if (typeof timeoutId !== 'undefined') {
+				clearTimeout(timeoutId)
+			}
+
+		}
+
+		onDeviceReady = () => {
+			cleanUp()
+			resolve()
+		}
+
+		timeoutId = setTimeout(() => {
+			cleanUp()
+			reject(new Error(`Timed out waiting for deviceready after ${DEVICE_READY_TIMEOUT_MS}ms`))
+		}, DEVICE_READY_TIMEOUT_MS)
+
+		document.addEventListener('deviceready', onDeviceReady)
+	})
+}
+function withCordova<TParams, TData>(handler: Handler<TParams, TData>): Handler<TParams, TData> {
+	return async function (args) {
+		return _awaitCordovaReady().then(() => handler(args))
+	}
+}
+
 export function registerCordovaEvents(controller: PostMessageController) {
 	const sessionId = generateUUIDv4()
 
@@ -120,7 +160,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 		'CondoWebAppCloseApplication',
 		'*',
 		zodSchemaToValidator(z.strictObject({})),
-		() => {
+		withCordova(() => {
 			const cordovaHandler = window?.cordova?.plugins?.condo?.closeApplication
 			if (typeof cordovaHandler !== 'function') {
 				return { success: false }
@@ -131,7 +171,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 			})
 				.then(() => ({ success: true }))
 				.catch(() => ({ success: false }))
-		},
+		})
 	)
 
 	controller.addHandler<GetFragmentParams, GetFragmentData>(
@@ -139,7 +179,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 		'CondoWebAppGetFragment',
 		'*',
 		zodSchemaToValidator(z.strictObject({})),
-		async () => {
+		withCordova(async () => {
 			const cordovaHandler = window?.cordova?.plugins?.condo?.getLaunchContext
 
 			if (typeof cordovaHandler === 'function') {
@@ -153,7 +193,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 			}
 
 			return { fragment: '' }
-		},
+		})
 	)
 
 	controller.addHandler<GetLaunchParamsParams, GetLaunchParamsData>(
@@ -161,7 +201,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 		'CondoWebAppGetLaunchParams',
 		'*',
 		zodSchemaToValidator(z.strictObject({})),
-		async () => {
+		withCordova(async () => {
 			const cordovaHandler = window.cordova?.plugins?.condo?.getCurrentResident
 			const deviceId = window.cordova?.plugins?.condo?.hostApplication?.deviceID()
 			const locale = window.cordova?.plugins?.condo?.hostApplication?.locale()
@@ -184,7 +224,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 			}
 
 			throw new Error('Cordova method error (getCurrentResident)')
-		},
+		})
 	)
 
 	controller.addHandler<PushHistoryStateParams, PushHistoryStateData>(
@@ -192,7 +232,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 		'CondoWebAppPushHistoryState',
 		'*',
 		zodSchemaToValidator(HISTORY_STATE_SCHEMA),
-		async ({ params }) => {
+		withCordova(async ({ params }) => {
 			const cordovaHandler = window.cordova?.plugins?.condo?.history?.pushState
 			if (typeof cordovaHandler !== 'function') {
 				throw new Error('Unsupported cordova method (history.pushState)')
@@ -208,7 +248,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 			})
 				.then(() => ({ success: true }))
 				.catch(() => ({ success: false }))
-		},
+		}),
 	)
 
 	controller.addHandler<ReplaceHistoryStateParams, ReplaceHistoryStateData>(
@@ -216,7 +256,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 		'CondoWebAppReplaceHistoryState',
 		'*',
 		zodSchemaToValidator(HISTORY_STATE_SCHEMA),
-		async ({ params }) => {
+		withCordova(async ({ params }) => {
 			const cordovaHandler = window.cordova?.plugins?.condo?.history?.replaceState
 			if (typeof cordovaHandler !== 'function') {
 				throw new Error('Unsupported cordova method (history.replaceState)')
@@ -232,7 +272,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 			})
 				.then(() => ({ success: true }))
 				.catch(() => ({ success: false }))
-		},
+		})
 	)
 
 	controller.addHandler<PopHistoryStateParams, PopHistoryStateData>(
@@ -240,7 +280,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 		'CondoWebAppPopHistoryState',
 		'*',
 		zodSchemaToValidator(z.strictObject({ amount: z.int().nonnegative().optional() })),
-		async ({ params }) => {
+		withCordova(async ({ params }) => {
 			const cordovaHandler = window.cordova?.plugins?.condo?.history?.go
 			if (typeof cordovaHandler !== 'function') {
 				throw new Error('Unsupported cordova method (history.go)')
@@ -253,7 +293,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 			})
 				.then(() => ({ success: true }))
 				.catch(() => ({ success: false }))
-		},
+		})
 	)
 
 	controller.addHandler<RequestPaymentParams, RequestPaymentData>(
@@ -261,7 +301,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 		'CondoWebAppRequestPayment',
 		'*',
 		zodSchemaToValidator(INVOICES_PAYMENT_SCHEMA.or(MULTIPAYMENT_PAYMENT_SCHEMA)),
-		({ params }) => {
+		withCordova(({ params }) => {
 			if ('multiPaymentId' in params) {
 				throw new Error('Payment method for multipayment is not supported on this platform')
 			}
@@ -286,14 +326,14 @@ export function registerCordovaEvents(controller: PostMessageController) {
 
 				return { success: true, multiPaymentId: data.multiPaymentId ?? '' }
 			})
-		},
+		}),
 	)
 
 	controller.addMiddleware<RequestAuthParams, RequestAuthData>({
 		eventType: 'condo-bridge',
 		eventName: 'CondoWebAppRequestAuth',
 		scope: '*',
-		fn: async ({ next, params }) => {
+		fn: withCordova(async ({ next, params }) => {
 			const cordovaHandler = window.cordova?.plugins?.condo?.requestServerAuthorizationByUrl
 			if (typeof cordovaHandler !== 'function') {
 				return next()
@@ -305,7 +345,7 @@ export function registerCordovaEvents(controller: PostMessageController) {
 				const data = AUTH_RESPONSE_SCHEMA.parse(result)
 				return { response: { status: data.status, url: data.url, body: data.body ?? '' } }
 			})
-		},
+		})
 	})
 }
 
